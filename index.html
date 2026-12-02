@@ -45,12 +45,29 @@ input[type=text],input[type=url]{width:100%;font:inherit;font-size:16px;padding:
 .btn.danger{color:#ff453a}
 .btn:disabled{opacity:.45}
 .err{color:#ff453a;font-size:13px;min-height:1em;margin:-4px 0 6px}
+#gear{width:44px;height:44px;margin-right:-10px;border:0;background:none;color:var(--accent);display:flex;align-items:center;justify-content:center;padding:0}
+.hr{display:flex;align-items:center;gap:4px}
+.lockscr{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:env(safe-area-inset-top) 20px env(safe-area-inset-bottom)}
+.lockscr h2{margin:0;font-size:24px}
+.lsub{color:var(--sub);min-height:1.3em;text-align:center}
+.lsub.bad{color:#ff453a}
+.dots{display:flex;gap:14px;margin:4px 0 10px}
+.dots span{width:14px;height:14px;border-radius:50%;border:2px solid var(--sub)}
+.dots span.on{background:var(--text);border-color:var(--text)}
+.dots.shake{animation:sh .35s}
+@keyframes sh{20%,60%{transform:translateX(-8px)}40%,80%{transform:translateX(8px)}}
+.pad{display:grid;grid-template-columns:repeat(3,76px);gap:14px}
+.k{width:76px;height:76px;border-radius:50%;border:0;background:var(--card);color:var(--text);font:inherit;font-size:28px;padding:0}
+.k:active{background:var(--line)}
+.k.sm{font-size:15px;background:none}
+.lcancel{border:0;background:none;color:var(--accent);font:inherit;font-size:17px;padding:10px}
 </style>
 </head>
 <body>
-<header><h1>Wishlist</h1><span id="count"></span></header>
+<header><h1>Wishlist</h1><span class="hr"><span id="count"></span><button id="gear" type="button" aria-label="App lock"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></button></span></header>
 <div id="grid"></div>
 <div id="modal"></div>
+<div id="lockroot"></div>
 <script type="application/json" id="state">{"ts":0,"items":[]}</script>
 <script>
 (function(){
@@ -173,6 +190,109 @@ function openForm(it){
   sh.append(pick,file,title,link,err,row);
 }
 sizeRows();render();
+/* ---- app lock ---- */
+const LK='wl_lock';
+const lockRoot=document.getElementById('lockroot');
+function getLock(){try{return JSON.parse(localStorage.getItem(LK)||'null')}catch(e){return null}}
+function setLock(v){try{if(v)localStorage.setItem(LK,JSON.stringify(v));else localStorage.removeItem(LK)}catch(e){}}
+function rnd(n){return crypto.getRandomValues(new Uint8Array(n))}
+function b64e(u){return btoa(String.fromCharCode.apply(null,u))}
+function b64d(s){return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
+async function hashPin(pin,salt){
+  const d=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(salt+':'+pin));
+  return Array.from(new Uint8Array(d)).map(x=>x.toString(16).padStart(2,'0')).join('');
+}
+const canFace=()=>!!(window.PublicKeyCredential&&navigator.credentials&&navigator.credentials.create);
+async function makeFace(){
+  try{
+    const c=await navigator.credentials.create({publicKey:{challenge:rnd(32),rp:{name:'Wishlist',id:location.hostname},user:{id:rnd(16),name:'wishlist',displayName:'Wishlist'},pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],authenticatorSelection:{authenticatorAttachment:'platform',userVerification:'required',residentKey:'discouraged'},timeout:60000}});
+    return b64e(new Uint8Array(c.rawId));
+  }catch(e){return null}
+}
+async function checkFace(cred){
+  try{
+    await navigator.credentials.get({publicKey:{challenge:rnd(32),rpId:location.hostname,allowCredentials:[{type:'public-key',id:b64d(cred),transports:['internal']}],userVerification:'required',timeout:60000}});
+    return true;
+  }catch(e){return false}
+}
+async function faceNow(){const l=getLock();return !!(l&&l.cred&&await checkFace(l.cred))}
+
+function pinScreen(o){
+  const w=el('div','lockscr'+(o.cls?' '+o.cls:''));
+  w.append(el('h2',null,o.title));
+  const sub=el('div','lsub',o.sub||'');w.append(sub);
+  const dots=el('div','dots');for(let i=0;i<6;i++)dots.append(el('span'));w.append(dots);
+  let pin='',busy=false;
+  const paint=()=>{Array.from(dots.children).forEach((d,i)=>d.classList.toggle('on',i<pin.length))};
+  const pad=el('div','pad');
+  const key=(label,fn,cls)=>{const b=el('button','k'+(cls?' '+cls:''),label);b.type='button';b.onclick=fn;return b};
+  const press=async d=>{
+    if(busy||pin.length>=6)return;
+    pin+=d;paint();
+    if(pin.length<6)return;
+    busy=true;
+    const r=await o.onDone(pin);
+    busy=false;
+    if(r===true){w.remove()}
+    else{sub.textContent=r||'Try again';sub.classList.add('bad');dots.classList.add('shake');setTimeout(()=>dots.classList.remove('shake'),400);pin='';paint()}
+  };
+  for(let i=1;i<=9;i++)pad.append(key(String(i),()=>press(String(i))));
+  pad.append(o.face?key('Face ID',async()=>{if(await o.face())w.remove()},'sm'):el('span'));
+  pad.append(key('0',()=>press('0')));
+  pad.append(key('⌫',()=>{if(!busy){pin=pin.slice(0,-1);paint()}},'sm'));
+  w.append(pad);
+  if(o.cancel){const c=el('button','lcancel','Cancel');c.type='button';c.onclick=()=>{w.remove();o.cancel()};w.append(c)}
+  lockRoot.append(w);
+  return w;
+}
+function askPin(title,sub,validate){
+  return new Promise(res=>{
+    pinScreen({title,sub,onDone:async p=>{const r=await validate(p);if(r===true)res(p);return r},cancel:()=>res(null)});
+  });
+}
+function showLock(auto){
+  const l=getLock();
+  if(!l||lockRoot.querySelector('.main'))return;
+  const w=pinScreen({cls:'main',title:'Wishlist',sub:'Enter PIN',face:l.cred?faceNow:null,onDone:async p=>(await hashPin(p,l.salt))===l.hash?true:'Wrong PIN'});
+  if(auto&&l.cred)faceNow().then(ok=>{if(ok)w.remove()});
+}
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){showLock(false)}
+  else{const m=lockRoot.querySelector('.main');const l=getLock();if(m&&l&&l.cred)faceNow().then(ok=>{if(ok)m.remove()})}
+});
+async function newPin(){
+  const p1=await askPin('Choose a PIN','6 digits',()=>true);if(!p1)return null;
+  const p2=await askPin('Confirm PIN','',p=>p===p1||"PINs don't match");if(!p2)return null;
+  const salt=b64e(rnd(16));
+  return {salt,hash:await hashPin(p1,salt)};
+}
+async function verifyPin(l){
+  return askPin('Enter current PIN','',async p=>(await hashPin(p,l.salt))===l.hash||'Wrong PIN');
+}
+function openLockSettings(msg){
+  const l=getLock();const sh=sheet();
+  sh.append(el('h2',null,'App lock'));
+  const note=el('div','err',l?'Locks when you open the app or switch away. Forgot the PIN? There is no recovery. The only way back in is deleting the app, which erases your items.':'Ask for a PIN every time the app opens or you switch away. There is no recovery if you forget it: the only way back in is deleting the app, which erases your items.');
+  note.style.cssText='color:var(--sub);min-height:0;margin:0 0 12px;font-size:14px';
+  sh.append(note);
+  if(msg){const m=el('div','err',msg);sh.append(m)}
+  const row=el('div');row.style.cssText='display:grid;gap:10px';
+  const btn=(t,cls,fn)=>{const b=el('button','btn'+(cls?' '+cls:''),t);b.type='button';b.onclick=fn;row.append(b);return b};
+  if(!l){
+    btn('Set up PIN','p',async()=>{close();const n=await newPin();if(n)setLock({salt:n.salt,hash:n.hash,cred:null});openLockSettings()});
+  }else{
+    btn('Change PIN','',async()=>{close();if(!await verifyPin(l))return openLockSettings();const n=await newPin();if(n)setLock({salt:n.salt,hash:n.hash,cred:l.cred});openLockSettings()});
+    if(canFace()){
+      if(l.cred)btn('Turn off Face ID','',()=>{setLock({salt:l.salt,hash:l.hash,cred:null});openLockSettings()});
+      else btn('Turn on Face ID','',async()=>{const c=await makeFace();if(c){setLock({salt:l.salt,hash:l.hash,cred:c});openLockSettings()}else openLockSettings("Couldn't set up Face ID. The PIN still works.")});
+    }
+    btn('Remove lock','danger',async()=>{close();if(await verifyPin(l)){setLock(null)}openLockSettings()});
+  }
+  btn('Done','',close);
+  sh.append(row);
+}
+document.getElementById('gear').onclick=()=>openLockSettings();
+if(getLock())showLock(true);
 if('serviceWorker' in navigator){addEventListener('load',()=>{navigator.serviceWorker.register('sw.js').catch(()=>{})})}
 try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
 })();
