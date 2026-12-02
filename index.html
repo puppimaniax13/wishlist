@@ -45,8 +45,12 @@ input[type=text],input[type=url]{width:100%;font:inherit;font-size:16px;padding:
 .btn.danger{color:#ff453a}
 .btn:disabled{opacity:.45}
 .err{color:#ff453a;font-size:13px;min-height:1em;margin:-4px 0 6px}
-#gear{width:44px;height:44px;margin-right:-10px;border:0;background:none;color:var(--accent);display:flex;align-items:center;justify-content:center;padding:0}
-.hr{display:flex;align-items:center;gap:4px}
+#gear,#sortbtn{width:44px;height:44px;border:0;background:none;color:var(--accent);display:flex;align-items:center;justify-content:center;padding:0}
+.hr{display:flex;align-items:center;gap:0}
+#gear{margin-right:-10px}
+.card{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.card img{pointer-events:none;-webkit-user-drag:none}
+.card.dragging{z-index:30;pointer-events:none;box-shadow:0 14px 32px rgba(0,0,0,.4);opacity:.95}
 .lockscr{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:env(safe-area-inset-top) 20px env(safe-area-inset-bottom)}
 .lockscr h2{margin:0;font-size:24px}
 .lsub{color:var(--sub);min-height:1.3em;text-align:center}
@@ -64,7 +68,7 @@ input[type=text],input[type=url]{width:100%;font:inherit;font-size:16px;padding:
 </style>
 </head>
 <body>
-<header><h1>Wishlist</h1><span class="hr"><span id="count"></span><button id="gear" type="button" aria-label="App lock"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></button></span></header>
+<header><h1>Wishlist</h1><span class="hr"><span id="count"></span><button id="sortbtn" type="button" aria-label="Sort"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M7 20l-3-3M7 20l3-3M17 20V4M17 4l-3 3M17 4l3 3"/></svg></button><button id="gear" type="button" aria-label="App lock"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></button></span></header>
 <div id="grid"></div>
 <div id="modal"></div>
 <div id="lockroot"></div>
@@ -100,7 +104,7 @@ const bagSvg='<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke
 
 function render(){
   grid.replaceChildren();
-  state.items.forEach(it=>grid.append(card(it)));
+  ordered().forEach(it=>grid.append(card(it)));
   const a=el('div','card');
   const b=el('button','add');b.type='button';b.innerHTML=plusSvg;b.append(el('span',null,'Add'));
   b.onclick=()=>openForm();
@@ -108,7 +112,7 @@ function render(){
   countEl.textContent=state.items.length?state.items.length+(state.items.length===1?' item':' items'):'';
 }
 function card(it){
-  const c=el('div','card');
+  const c=el('div','card');c.dataset.id=it.id;
   const m=el(it.link?'a':'div','main');
   if(it.link){m.href=it.link;m.target='_blank';m.rel='noopener noreferrer'}
   const im=el('div','img');
@@ -119,6 +123,89 @@ function card(it){
   const more=el('button','more');more.type='button';more.setAttribute('aria-label','Edit or delete');
   more.append(el('span',null,'⋯'));more.onclick=()=>openMenu(it);
   c.append(more);return c;
+}
+/* ---- sort + drag to reorder ---- */
+function addedOf(it){return it.added||parseInt(String(it.id).slice(0,8),36)||0}
+function ordered(){
+  const a=state.items.slice(),m=state.sort||'custom';
+  if(m==='newest')a.sort((x,y)=>addedOf(y)-addedOf(x));
+  else if(m==='oldest')a.sort((x,y)=>addedOf(x)-addedOf(y));
+  else if(m==='az')a.sort((x,y)=>{const X=(x.title||'').trim(),Y=(y.title||'').trim();if(!X!==!Y)return X?-1:1;return X.localeCompare(Y,undefined,{sensitivity:'base',numeric:true})});
+  return a;
+}
+function openSort(){
+  const sh=sheet();sh.append(el('h2',null,'Sort'));
+  const row=el('div');row.style.cssText='display:grid;gap:10px';
+  [['custom','My order (press and drag cards)'],['newest','Newest first'],['oldest','Oldest first'],['az','A–Z by title']].forEach(function(k){
+    const cur=(state.sort||'custom')===k[0];
+    const b=el('button','btn'+(cur?' p':''),(cur?'✓ ':'')+k[1]);b.type='button';
+    b.onclick=()=>{state.sort=k[0];persist();render();close()};
+    row.append(b);
+  });
+  sh.append(row);
+}
+document.getElementById('sortbtn').onclick=openSort;
+let pend=null,act=null,suppress=0;
+grid.addEventListener('click',e=>{if(Date.now()<suppress){e.preventDefault();e.stopPropagation()}},true);
+grid.addEventListener('contextmenu',e=>e.preventDefault());
+grid.addEventListener('touchstart',e=>{
+  if(act||pend||e.touches.length!==1||modal.firstChild||lockRoot.firstChild)return;
+  const card=e.target.closest('.card[data-id]');
+  if(!card||e.target.closest('.more'))return;
+  const t=e.touches[0];
+  pend={card:card,x:t.clientX,y:t.clientY,timer:null};
+  const p=pend;
+  p.timer=setTimeout(()=>startDrag(p),380);
+},{passive:true});
+grid.addEventListener('touchmove',e=>{
+  const t=e.touches[0];
+  if(act){e.preventDefault();act.fx=t.clientX;act.fy=t.clientY;return}
+  if(pend&&Math.hypot(t.clientX-pend.x,t.clientY-pend.y)>10){clearTimeout(pend.timer);pend=null}
+},{passive:false});
+function endTouch(){
+  if(pend){clearTimeout(pend.timer);pend=null}
+  if(act)endDrag();
+}
+grid.addEventListener('touchend',endTouch);
+grid.addEventListener('touchcancel',endTouch);
+function startDrag(p){
+  if(pend!==p)return;
+  pend=null;
+  const r=p.card.getBoundingClientRect();
+  act={card:p.card,gx:p.x-r.left,gy:p.y-r.top,fx:p.x,fy:p.y,raf:0};
+  p.card.classList.add('dragging');
+  try{if(navigator.vibrate)navigator.vibrate(10)}catch(e){}
+  const tick=()=>{
+    if(!act)return;
+    const hb=document.querySelector('header').getBoundingClientRect().bottom;
+    if(act.fy<hb+50)window.scrollBy(0,-9);else if(act.fy>innerHeight-70)window.scrollBy(0,9);
+    place();
+    act.raf=requestAnimationFrame(tick);
+  };
+  act.raf=requestAnimationFrame(tick);
+}
+function place(){
+  const a=act,c=a.card;
+  c.style.transform='none';
+  const hit=document.elementFromPoint(a.fx,a.fy);
+  const target=hit&&hit.closest?hit.closest('.card[data-id]'):null;
+  if(target&&target!==c){
+    if(c.compareDocumentPosition(target)&Node.DOCUMENT_POSITION_FOLLOWING)target.after(c);else target.before(c);
+  }
+  const r=c.getBoundingClientRect();
+  c.style.transform='translate('+(a.fx-a.gx-r.left)+'px,'+(a.fy-a.gy-r.top)+'px) scale(1.04)';
+}
+function endDrag(){
+  const a=act;act=null;cancelAnimationFrame(a.raf);
+  a.card.classList.remove('dragging');a.card.style.transform='';
+  suppress=Date.now()+500;
+  const ids=Array.from(grid.querySelectorAll('.card[data-id]')).map(x=>x.dataset.id);
+  if(ids.join()!==ordered().map(i=>i.id).join()){
+    const m=new Map(state.items.map(i=>[i.id,i]));
+    state.items=ids.map(id=>m.get(id)).filter(Boolean);
+    state.sort='custom';persist();
+  }
+  render();
 }
 function close(){modal.replaceChildren()}
 function sheet(){
@@ -182,9 +269,9 @@ function openForm(it){
     if(link.value.trim()&&!l){err.textContent='That link doesn’t look right.';return}
     if(!title.value.trim()&&!img&&!l){err.textContent='Add a photo, title, or link.';return}
     const data={title:title.value.trim(),link:l,img:img};
-    if(it){Object.assign(it,data)}else{state.items.push(Object.assign({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6)},data))}
+    if(it){Object.assign(it,data)}else{state.items.push(Object.assign({added:Date.now(),id:Date.now().toString(36)+Math.random().toString(36).slice(2,6)},data))}
     persist();render();close();
-    if(!it)setTimeout(()=>window.scrollTo({top:document.body.scrollHeight,behavior:'smooth'}),50);
+    if(!it)setTimeout(()=>{const n=state.items[state.items.length-1];const e=n&&grid.querySelector('[data-id="'+n.id+'"]');if(e)e.scrollIntoView({behavior:'smooth',block:'center'})},60);
   };
   row.append(cn,sv);
   sh.append(pick,file,title,link,err,row);
