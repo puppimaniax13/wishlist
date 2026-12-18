@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Wishlist</title>
+<script>try{if(localStorage.getItem("wl_lock"))document.documentElement.classList.add("locked")}catch(e){}</script>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -65,20 +66,29 @@ input[type=text],input[type=url]{width:100%;font:inherit;font-size:16px;padding:
 .k:active{background:var(--line)}
 .k.sm{font-size:15px;background:none}
 .lcancel{border:0;background:none;color:var(--accent);font:inherit;font-size:17px;padding:10px}
+html.shield #grid,html.shield header,html.shield #modal,html.locked #grid,html.locked header,html.locked #modal{visibility:hidden}
+h1{min-width:0}
+#titlebtn{all:unset;cursor:pointer;display:flex;align-items:center;gap:6px;max-width:52vw;font-size:28px;font-weight:700;letter-spacing:-.4px}
+#ttl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#titlebtn svg{flex:none;color:var(--sub)}
+#toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 20px);transform:translateX(-50%) translateY(20px);opacity:0;pointer-events:none;z-index:15;background:#2c2c2e;color:#fff;border-radius:14px;padding:12px 16px;display:flex;gap:18px;align-items:center;transition:opacity .2s,transform .2s;white-space:nowrap;font-size:15px}
+#toast.show{opacity:1;transform:translateX(-50%);pointer-events:auto}
+#toast button{border:0;background:none;color:#4da3ff;font:inherit;font-weight:600;padding:0}
 </style>
 </head>
 <body>
-<header><h1>Wishlist</h1><span class="hr"><span id="count"></span><button id="sortbtn" type="button" aria-label="Sort"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M7 20l-3-3M7 20l3-3M17 20V4M17 4l-3 3M17 4l3 3"/></svg></button><button id="gear" type="button" aria-label="App lock"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></button></span></header>
+<header><h1><button id="titlebtn" type="button"><span id="ttl">Wishlist</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button></h1><span class="hr"><span id="count"></span><button id="sortbtn" type="button" aria-label="Sort"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M7 20l-3-3M7 20l3-3M17 20V4M17 4l-3 3M17 4l3 3"/></svg></button><button id="gear" type="button" aria-label="App lock"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></button></span></header>
 <div id="grid"></div>
 <div id="modal"></div>
 <div id="lockroot"></div>
+<div id="toast"></div>
 <script type="application/json" id="state">{"ts":0,"items":[]}</script>
 <script>
 (function(){
 const grid=document.getElementById('grid'),modal=document.getElementById('modal'),stateEl=document.getElementById('state'),countEl=document.getElementById('count');
-let state={ts:0,items:[]};
-try{state=JSON.parse(stateEl.textContent)}catch(e){}
-try{const l=JSON.parse(localStorage.getItem('wl_state')||'null');if(l&&Array.isArray(l.items)&&l.ts>(state.ts||0))state=l}catch(e){}
+let state=migrate({ts:0,items:[]});
+try{const x=migrate(JSON.parse(stateEl.textContent));if(x)state=x}catch(e){}
+try{const l=migrate(JSON.parse(localStorage.getItem('wl_state')||'null'));if(l&&l.ts>(state.ts||0))state=l}catch(e){}
 
 function sizeRows(){
   const avail=window.innerHeight-document.querySelector('header').offsetHeight-4;
@@ -103,13 +113,14 @@ const plusSvg='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke
 const bagSvg='<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8h12l1 12H5L6 8z"/><path d="M9 8a3 3 0 0 1 6 0"/></svg>';
 
 function render(){
+  document.getElementById('ttl').textContent=cur().name;
   grid.replaceChildren();
   ordered().forEach(it=>grid.append(card(it)));
   const a=el('div','card');
   const b=el('button','add');b.type='button';b.innerHTML=plusSvg;b.append(el('span',null,'Add'));
   b.onclick=()=>openForm();
   a.append(b);grid.append(a);
-  countEl.textContent=state.items.length?state.items.length+(state.items.length===1?' item':' items'):'';
+  countEl.textContent=cur().items.length?cur().items.length+(cur().items.length===1?' item':' items'):'';
 }
 function card(it){
   const c=el('div','card');c.dataset.id=it.id;
@@ -127,7 +138,7 @@ function card(it){
 /* ---- sort + drag to reorder ---- */
 function addedOf(it){return it.added||parseInt(String(it.id).slice(0,8),36)||0}
 function ordered(){
-  const a=state.items.slice(),m=state.sort||'custom';
+  const a=cur().items.slice(),m=cur().sort||'custom';
   if(m==='newest')a.sort((x,y)=>addedOf(y)-addedOf(x));
   else if(m==='oldest')a.sort((x,y)=>addedOf(x)-addedOf(y));
   else if(m==='az')a.sort((x,y)=>{const X=(x.title||'').trim(),Y=(y.title||'').trim();if(!X!==!Y)return X?-1:1;return X.localeCompare(Y,undefined,{sensitivity:'base',numeric:true})});
@@ -137,9 +148,9 @@ function openSort(){
   const sh=sheet();sh.append(el('h2',null,'Sort'));
   const row=el('div');row.style.cssText='display:grid;gap:10px';
   [['custom','My order (press and drag cards)'],['newest','Newest first'],['oldest','Oldest first'],['az','A–Z by title']].forEach(function(k){
-    const cur=(state.sort||'custom')===k[0];
+    const cur=(cur().sort||'custom')===k[0];
     const b=el('button','btn'+(cur?' p':''),(cur?'✓ ':'')+k[1]);b.type='button';
-    b.onclick=()=>{state.sort=k[0];persist();render();close()};
+    b.onclick=()=>{cur().sort=k[0];persist();render();close()};
     row.append(b);
   });
   sh.append(row);
@@ -201,12 +212,89 @@ function endDrag(){
   suppress=Date.now()+500;
   const ids=Array.from(grid.querySelectorAll('.card[data-id]')).map(x=>x.dataset.id);
   if(ids.join()!==ordered().map(i=>i.id).join()){
-    const m=new Map(state.items.map(i=>[i.id,i]));
-    state.items=ids.map(id=>m.get(id)).filter(Boolean);
-    state.sort='custom';persist();
+    const m=new Map(cur().items.map(i=>[i.id,i]));
+    cur().items=ids.map(id=>m.get(id)).filter(Boolean);
+    cur().sort='custom';persist();
   }
   render();
 }
+/* ---- lists + undo toast ---- */
+function migrate(s){
+  if(!s||typeof s!=='object')return null;
+  if(!Array.isArray(s.lists)){
+    if(!Array.isArray(s.items))return null;
+    s={ts:s.ts||0,cur:'l1',lists:[{id:'l1',name:'Wishlist',items:s.items,sort:s.sort||'custom'}]};
+  }
+  if(!s.lists.length)s.lists=[{id:'l1',name:'Wishlist',items:[],sort:'custom'}];
+  if(!s.lists.some(l=>l.id===s.cur))s.cur=s.lists[0].id;
+  return s;
+}
+function cur(){return state.lists.find(l=>l.id===state.cur)||state.lists[0]}
+let toastT=null;
+function toast(msg,undo){
+  const t=document.getElementById('toast');t.replaceChildren();
+  t.append(el('span',null,msg));
+  if(undo){const b=el('button',null,'Undo');b.type='button';b.onclick=()=>{clearTimeout(toastT);t.classList.remove('show');t.replaceChildren();undo()};t.append(b)}
+  t.classList.add('show');clearTimeout(toastT);
+  toastT=setTimeout(()=>{t.classList.remove('show');t.replaceChildren()},6000);
+}
+function openMove(it){
+  const sh=sheet();sh.append(el('h2',null,'Move to'));
+  const row=el('div');row.style.cssText='display:grid;gap:10px';
+  state.lists.filter(L=>L.id!==state.cur).forEach(L=>{
+    const b=el('button','btn',L.name);b.type='button';
+    b.onclick=()=>{
+      const src=cur();const i=src.items.findIndex(x=>x.id===it.id);
+      if(i<0){close();return}
+      src.items.splice(i,1);L.items.push(it);persist();render();close();
+      toast('Moved to '+L.name,()=>{const j=L.items.findIndex(x=>x.id===it.id);if(j>=0){L.items.splice(j,1);src.items.splice(Math.min(i,src.items.length),0,it);persist();render()}});
+    };
+    row.append(b);
+  });
+  const cn=el('button','btn','Cancel');cn.type='button';cn.onclick=close;row.append(cn);sh.append(row);
+}
+function openLists(mode){
+  const sh=sheet();
+  if(mode==='new'||mode==='rename'){
+    sh.append(el('h2',null,mode==='new'?'New list':'Rename list'));
+    const inp=document.createElement('input');inp.type='text';inp.maxLength=40;inp.placeholder='List name';inp.value=mode==='rename'?cur().name:'';
+    const row=el('div','row');
+    const cn=el('button','btn','Cancel');cn.type='button';cn.onclick=()=>openLists();
+    const ok=el('button','btn p','Save');ok.type='button';
+    ok.onclick=()=>{
+      const n=inp.value.trim();if(!n)return;
+      if(mode==='new'){const L={id:'l'+Date.now().toString(36),name:n,items:[],sort:'custom'};state.lists.push(L);state.cur=L.id}
+      else cur().name=n;
+      persist();render();close();
+    };
+    row.append(cn,ok);sh.append(inp,row);
+    return;
+  }
+  sh.append(el('h2',null,'Lists'));
+  const row=el('div');row.style.cssText='display:grid;gap:10px';
+  state.lists.forEach(L=>{
+    const on=L.id===state.cur;
+    const b=el('button','btn'+(on?' p':''),(on?'\u2713 ':'')+L.name+'  \u00b7  '+L.items.length);b.type='button';
+    b.onclick=()=>{state.cur=L.id;persist();render();close()};
+    row.append(b);
+  });
+  sh.append(row);
+  const act=el('div');act.style.cssText='display:grid;gap:10px;margin-top:14px';
+  const nw=el('button','btn','New list');nw.type='button';nw.onclick=()=>openLists('new');
+  const rn=el('button','btn','Rename this list');rn.type='button';rn.onclick=()=>openLists('rename');
+  act.append(nw,rn);
+  if(state.lists.length>1){
+    const dl=el('button','btn danger','Delete this list');dl.type='button';let armed=false;
+    dl.onclick=()=>{
+      if(!armed){armed=true;dl.textContent='Tap again to delete ('+cur().items.length+' items)';return}
+      state.lists=state.lists.filter(L=>L.id!==state.cur);state.cur=state.lists[0].id;persist();render();close();
+    };
+    act.append(dl);
+  }
+  const dn=el('button','btn','Done');dn.type='button';dn.onclick=close;act.append(dn);
+  sh.append(act);
+}
+document.getElementById('titlebtn').onclick=()=>openLists();
 function close(){modal.replaceChildren()}
 function sheet(){
   const bd=el('div','backdrop');const sh=el('div','sheet');
@@ -222,10 +310,10 @@ function openMenu(it){
   let armed=false;
   del.onclick=()=>{
     if(!armed){armed=true;del.textContent='Tap again to delete';return}
-    state.items=state.items.filter(x=>x.id!==it.id);persist();render();close();
+    const L=cur();const idx=L.items.findIndex(x=>x.id===it.id);if(idx<0){close();return}const removed=L.items.splice(idx,1)[0];persist();render();close();toast('Deleted',()=>{L.items.splice(Math.min(idx,L.items.length),0,removed);persist();render()});
   };
   const cn=el('button','btn','Cancel');cn.onclick=close;
-  row.append(ed,del,cn);sh.append(row);
+  const mv=state.lists.length>1?el('button','btn','Move to another list'):null;if(mv){mv.type='button';mv.onclick=()=>openMove(it)}row.append(ed);if(mv)row.append(mv);row.append(del,cn);sh.append(row);
 }
 function readImage(file){
   return new Promise((res,rej)=>{
@@ -269,9 +357,9 @@ function openForm(it){
     if(link.value.trim()&&!l){err.textContent='That link doesn’t look right.';return}
     if(!title.value.trim()&&!img&&!l){err.textContent='Add a photo, title, or link.';return}
     const data={title:title.value.trim(),link:l,img:img};
-    if(it){Object.assign(it,data)}else{state.items.push(Object.assign({added:Date.now(),id:Date.now().toString(36)+Math.random().toString(36).slice(2,6)},data))}
+    if(it){Object.assign(it,data)}else{cur().items.push(Object.assign({added:Date.now(),id:Date.now().toString(36)+Math.random().toString(36).slice(2,6)},data))}
     persist();render();close();
-    if(!it)setTimeout(()=>{const n=state.items[state.items.length-1];const e=n&&grid.querySelector('[data-id="'+n.id+'"]');if(e)e.scrollIntoView({behavior:'smooth',block:'center'})},60);
+    if(!it)setTimeout(()=>{const n=cur().items[cur().items.length-1];const e=n&&grid.querySelector('[data-id="'+n.id+'"]');if(e)e.scrollIntoView({behavior:'smooth',block:'center'})},60);
   };
   row.append(cn,sv);
   sh.append(pick,file,title,link,err,row);
@@ -281,7 +369,10 @@ sizeRows();render();
 const LK='wl_lock';
 const lockRoot=document.getElementById('lockroot');
 function getLock(){try{return JSON.parse(localStorage.getItem(LK)||'null')}catch(e){return null}}
-function setLock(v){try{if(v)localStorage.setItem(LK,JSON.stringify(v));else localStorage.removeItem(LK)}catch(e){}}
+function setLock(v){try{if(v){if(v.grace===undefined){const o=getLock();v.grace=o&&o.grace!==undefined?o.grace:30}localStorage.setItem(LK,JSON.stringify(v))}else localStorage.removeItem(LK)}catch(e){}}
+const graceOf=l=>l.grace==null?30:l.grace;
+let holdUntil=0,leftAt=0;
+const root=document.documentElement;
 function rnd(n){return crypto.getRandomValues(new Uint8Array(n))}
 function b64e(u){return btoa(String.fromCharCode.apply(null,u))}
 function b64d(s){return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
@@ -302,7 +393,7 @@ async function checkFace(cred){
     return true;
   }catch(e){return false}
 }
-async function faceNow(){const l=getLock();return !!(l&&l.cred&&await checkFace(l.cred))}
+async function faceNow(){const l=getLock();if(!(l&&l.cred))return false;holdUntil=Date.now()+60000;try{return await checkFace(l.cred)}finally{holdUntil=Date.now()+1500}}
 
 function pinScreen(o){
   const w=el('div','lockscr'+(o.cls?' '+o.cls:''));
@@ -341,12 +432,31 @@ function showLock(auto){
   const l=getLock();
   if(!l||lockRoot.querySelector('.main'))return;
   const w=pinScreen({cls:'main',title:'Wishlist',sub:'Enter PIN',face:l.cred?faceNow:null,onDone:async p=>(await hashPin(p,l.salt))===l.hash?true:'Wrong PIN'});
-  if(auto&&l.cred)faceNow().then(ok=>{if(ok)w.remove()});
+  root.classList.remove('locked');
+  if(auto&&l.cred){w.dataset.tried='1';faceNow().then(ok=>{if(ok)w.remove()})}
 }
-document.addEventListener('visibilitychange',()=>{
-  if(document.hidden){showLock(false)}
-  else{const m=lockRoot.querySelector('.main');const l=getLock();if(m&&l&&l.cred)faceNow().then(ok=>{if(ok)m.remove()})}
-});
+function shield(){
+  if(Date.now()<holdUntil)return;
+  const m=lockRoot.querySelector('.main');if(m)delete m.dataset.tried;
+  if(!getLock())return;
+  if(!leftAt)leftAt=Date.now();
+  root.classList.add('shield');
+}
+function reveal(){
+  const l=getLock();
+  if(leftAt){
+    const away=Date.now()-leftAt;leftAt=0;
+    if(l&&away>=graceOf(l)*1000)showLock(false);
+  }
+  root.classList.remove('shield');
+  const m=lockRoot.querySelector('.main');
+  if(m&&l&&l.cred&&!m.dataset.tried){m.dataset.tried='1';faceNow().then(ok=>{if(ok)m.remove()})}
+}
+document.addEventListener('visibilitychange',()=>{document.hidden?shield():reveal()});
+addEventListener('pagehide',shield);
+addEventListener('pageshow',reveal);
+addEventListener('blur',shield);
+addEventListener('focus',reveal);
 async function newPin(){
   const p1=await askPin('Choose a PIN','6 digits',()=>true);if(!p1)return null;
   const p2=await askPin('Confirm PIN','',p=>p===p1||"PINs don't match");if(!p2)return null;
@@ -369,9 +479,12 @@ function openLockSettings(msg){
     btn('Set up PIN','p',async()=>{close();const n=await newPin();if(n)setLock({salt:n.salt,hash:n.hash,cred:null});openLockSettings()});
   }else{
     btn('Change PIN','',async()=>{close();if(!await verifyPin(l))return openLockSettings();const n=await newPin();if(n)setLock({salt:n.salt,hash:n.hash,cred:l.cred});openLockSettings()});
+    const gopts=[[0,'Immediately'],[30,'After 30 seconds'],[60,'After 1 minute'],[300,'After 5 minutes']];
+    const gi=Math.max(0,gopts.findIndex(o=>o[0]===graceOf(l)));
+    btn('Lock: '+gopts[gi][1],'',()=>{setLock({salt:l.salt,hash:l.hash,cred:l.cred,grace:gopts[(gi+1)%gopts.length][0]});openLockSettings()});
     if(canFace()){
       if(l.cred)btn('Turn off Face ID','',()=>{setLock({salt:l.salt,hash:l.hash,cred:null});openLockSettings()});
-      else btn('Turn on Face ID','',async()=>{const c=await makeFace();if(c){setLock({salt:l.salt,hash:l.hash,cred:c});openLockSettings()}else openLockSettings("Couldn't set up Face ID. The PIN still works.")});
+      else btn('Turn on Face ID','',async()=>{holdUntil=Date.now()+60000;const c=await makeFace();holdUntil=Date.now()+1500;if(c){setLock({salt:l.salt,hash:l.hash,cred:c});openLockSettings()}else openLockSettings("Couldn't set up Face ID. The PIN still works.")});
     }
     btn('Remove lock','danger',async()=>{close();if(await verifyPin(l)){setLock(null)}openLockSettings()});
   }
